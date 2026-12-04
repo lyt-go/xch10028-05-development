@@ -69,8 +69,16 @@ class BaseModuleService:
         return entry, []
 
     def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+        entry, message, _ = self.run_action_details(entry_id, action)
+        return entry, message
+
+    def run_action_details(
+        self, entry_id: int, action: str, context: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str, dict[str, Any] | None]:
+        """执行动作并额外返回判定明细；默认实现不产生明细。"""
         with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+            entry, message = self._run_action(entry_id, action)
+            return entry, message, None
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)

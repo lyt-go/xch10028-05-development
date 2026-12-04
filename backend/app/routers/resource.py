@@ -82,9 +82,25 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
     return entry
 
 
+CUSTOM_POST_VALUES = {
+    "survey_control_point": "attach_point",
+    "survey_stake": "register_stake",
+}
+
+
 @router.post("/{module}", response_model=ActionResult)
 def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     service = require_service(module)
+    handler_name = CUSTOM_POST_VALUES.get(module)
+    if handler_name:
+        # 这两类登记带有跨遗址/原凭单校验，会拒绝不合规的补点/落桩，
+        # 必须走领域方法而不是通用建记录，否则校验会被绕过。
+        result = getattr(service, handler_name)(payload.values)
+        return ActionResult(
+            ok=bool(result.get("ok")), message=result.get("message", ""),
+            entry=result.get("point") or result.get("stake") or result.get("entry"),
+            details=None if result.get("ok") else result,
+        )
     entry, missing = service.create_entry(payload.values)
     if missing:
         return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
@@ -94,5 +110,14 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
-    return ActionResult(ok=entry is not None, message=message, entry=entry)
+    context = dict(payload.context)
+    if payload.permit:
+        context.setdefault("permit", payload.permit)
+    if payload.extents:
+        context.setdefault("extents", payload.extents)
+    entry, message, details = service.run_action_details(
+        entry_id, payload.action.strip(), context
+    )
+    return ActionResult(
+        ok=entry is not None, message=message, entry=entry, details=details
+    )

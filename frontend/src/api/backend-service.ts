@@ -87,3 +87,32 @@ export function fetchRestorationProgress() {
     '/api/restoration-progress',
   )
 }
+
+// ---- stakeout scope / permit / stake APIs ----
+export function fetchSurveyScope(survey = '', site = '') {
+  return fetchJson<any>(
+    `/api/survey-scope?survey=${encodeURIComponent(survey)}&site=${encodeURIComponent(site)}`,
+  )
+}
+
+export function fetchStakeoutUsage(permit = '', trench = '') {
+  return fetchJson<any>(
+    `/api/stakeout-usage?permit=${encodeURIComponent(permit)}&trench=${encodeURIComponent(trench)}`,
+  )
+}
+
+export function fetchTrenchStakeoutStatus(trenchId: number, permit = '') {
+  return fetchJson<any>(
+    `/api/trench-stakeout-status/${trenchId}?permit=${encodeURIComponent(permit)}`,
+  )
+}
+
+export function fetchSurveyStakes(permit = '', trench = '') {
+  return fetchJson<any>(
+    `/api/survey-stakes?permit=${encodeURIComponent(permit)}&trench=${encodeURIComponent(trench)}`,
+  )
+}
+
+export function fetchJsonPost<T>(path: string, body: unknown): Promise<T> {
+  return fetchJson<T>(path, { method: 'POST', body: JSON.stringify(body) })
+}

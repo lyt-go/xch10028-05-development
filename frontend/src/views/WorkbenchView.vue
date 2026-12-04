@@ -76,6 +76,47 @@
       </div>
     </section>
 
+    <!-- 放样范围判定 (放样控制点 / 放样范围凭单 / 放样桩登记) -->
+    <section v-if="isSurveyScopeModule && scopeData" class="viz-section">
+      <h3>放样范围判定</h3>
+      <div class="scope-summary">
+        <div class="resto-stat"><span>项目容差</span><strong>{{ scopeData.tolerance_cm }} 厘米</strong></div>
+        <div class="resto-stat"><span>结论</span><strong class="scope-verdict">{{ scopeData.verdict ?? scopeData.verdict_text ?? '—' }}</strong></div>
+        <div class="resto-stat"><span>可继续区段</span><strong>{{ (scopeData.continue_extents ?? scopeData.continue_extents ?? []).join('、') || '无' }}</strong></div>
+        <div class="resto-stat"><span>待复测区段</span><strong class="alert">{{ (scopeData.awaiting_recheck_extents ?? scopeData.suspended_extents ?? []).join('、') || '无' }}</strong></div>
+      </div>
+      <p v-if="scopeData.verdict_text" class="scope-verdict-text">{{ scopeData.verdict_text }}</p>
+      <div v-if="scopeData.extent_assessments?.length || scopeData.extents?.length" class="scope-extents">
+        <div
+          v-for="extent in (scopeData.extent_assessments ?? scopeData.extents)"
+          :key="extent.extent"
+          class="scope-extent"
+          :class="extent.supported ? 'supported' : 'unsupported'"
+        >
+          <strong>{{ extent.extent }}</strong>
+          <span class="scope-state">{{ extent.supported ? '可独立核证' : '无合格测点支撑' }}</span>
+          <span v-for="point in extent.qualified_points" :key="String(point.id)" class="scope-point">
+            {{ point.控制点编号 }}（{{ point.残差厘米 }}cm）
+          </span>
+          <span v-for="point in extent.pending_points" :key="'p' + String(point.id)" class="scope-point pending">
+            {{ point.控制点编号 }} 待复测（{{ point.残差厘米 }}cm）
+          </span>
+        </div>
+      </div>
+      <div v-if="scopeData.pending_control_points?.length" class="scope-pending">
+        <h4>待送回测绘队复测</h4>
+        <span v-for="point in scopeData.pending_control_points" :key="String(point.控制点编号)" class="scope-point pending">
+          {{ point.控制点编号 }}：{{ point.残差厘米 }}cm — {{ point.reason }}
+        </span>
+      </div>
+      <div v-if="scopeData.existing_stakes?.length" class="scope-stakes">
+        <h4>按原凭单查回的已落桩</h4>
+        <span v-for="stake in scopeData.existing_stakes" :key="String(stake.id)" class="scope-point">
+          {{ stake.桩号 }}（{{ stake.所属凭单 }} · {{ stake.登记来源 }} · {{ stake.落桩时间 }}）
+        </span>
+      </div>
+    </section>
+
     <p class="status-legend">
       <span v-for="item in statusSummary" :key="item.status" class="legend-item">{{ item.status }}：{{ item.count }}</span>
     </p>
@@ -116,7 +157,7 @@
         <h3>登记{{ meta.entity }}</h3>
         <label v-for="field in meta.fields" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="meta.fields.slice(0, 3).includes(field)" />
+          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="requiredFields.includes(field)" />
         </label>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
@@ -138,8 +179,12 @@ import {
   createEntry,
   downloadEntries,
   fetchRestorationProgress,
+  fetchStakeoutUsage,
   fetchStratumProfile,
+  fetchSurveyScope,
+  fetchSurveyStakes,
   fetchTrenchGrid,
+  fetchTrenchStakeoutStatus,
   listEntries,
   moduleMeta,
   runAction as applyAction,
@@ -153,6 +198,7 @@ const total = ref(0)
 const errorMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
+const requiredFields = meta.requiredFields ?? meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
@@ -161,6 +207,8 @@ const createValues = ref<Record<string, string>>({})
 const trenchGrid = ref<any[]>([])
 const stratumProfile = ref<any[]>([])
 const restorationData = ref<any>()
+const scopeData = ref<any>()
+const isSurveyScopeModule = ['survey_control_point', 'survey_stakeout_permit', 'survey_stake'].includes(meta.key)
 
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
@@ -231,6 +279,8 @@ async function loadVizData() {
     if (meta.key === 'trench_layout') {
       const d = await fetchTrenchGrid()
       trenchGrid.value = d.grid || []
+      const trench = rows.value.find((row) => String(row['探方编号'] ?? '') === 'TREN-0047') ?? rows.value[0]
+      if (trench) scopeData.value = await fetchTrenchStakeoutStatus(Number(trench.id))
     }
     if (meta.key === 'stratum_record') {
       const d = await fetchStratumProfile()
@@ -239,6 +289,17 @@ async function loadVizData() {
     if (meta.key === 'restoration_record') {
       restorationData.value = await fetchRestorationProgress()
     }
+    if (isSurveyScopeModule) {
+      const survey = String(rows.value[0]?.['测绘记录'] ?? 'SURV-470')
+      const permit = String(rows.value.find((row) => row.status === '已领用')?.['凭单编号'] ?? '')
+      if (meta.key === 'survey_control_point') {
+        scopeData.value = await fetchSurveyScope(survey)
+      } else if (meta.key === 'survey_stakeout_permit') {
+        scopeData.value = await fetchStakeoutUsage(permit)
+      } else {
+        scopeData.value = await fetchSurveyStakes(permit || undefined, String(rows.value[0]?.['探方编号'] ?? ''))
+      }
+    }
   } catch { /* silently ignore viz load failures */ }
 }
 
@@ -246,6 +307,7 @@ watch(() => props.moduleKey, () => {
   trenchGrid.value = []
   stratumProfile.value = []
   restorationData.value = undefined
+  scopeData.value = undefined
   void reload()
   void loadVizData()
 })
@@ -308,4 +370,19 @@ onMounted(() => {
 .ri-type { color: #888; min-width: 60px; }
 .ri-method { color: #555; flex: 1; }
 .ri-status { font-size: 11px; color: #1976d2; }
+
+/* Stakeout scope */
+.scope-summary { display: flex; gap: 12px; flex-wrap: wrap; }
+.scope-verdict { font-size: 14px; color: #1565c0; }
+.scope-verdict-text { font-size: 12px; color: #555; margin: 8px 0; }
+.scope-extents { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.scope-extent { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
+.scope-extent.supported { background: #e8f5e9; border: 1px solid #a5d6a7; }
+.scope-extent.unsupported { background: #fce4ec; border: 1px solid #f48fb1; }
+.scope-state { color: #666; }
+.scope-point { background: #fff; border-radius: 4px; padding: 2px 6px; border: 1px solid #ddd; }
+.scope-point.pending { background: #fff8e1; border-color: #ffcc80; color: #e65100; }
+.scope-pending, .scope-stakes { margin-top: 10px; }
+.scope-pending h4, .scope-stakes h4 { margin: 0 0 6px; font-size: 12px; color: #333; }
+.scope-pending span, .scope-stakes span { display: inline-block; margin: 2px 6px 2px 0; font-size: 11px; }
 </style>
